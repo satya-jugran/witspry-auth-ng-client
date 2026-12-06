@@ -793,6 +793,84 @@ export class OAuth2Service implements OnDestroy {
   }
 
   /**
+   * Resolve safe account-management return URL for web applications
+   */
+  private resolveAccountReturnTo(returnTo?: string): string {
+    const raw = typeof returnTo === 'string' ? returnTo.trim() : '';
+    if (raw.length > 0) {
+      if (raw.startsWith('/')) {
+        const safePath = raw.startsWith('//') || raw.includes('\\')
+          ? (this.config.redirectRoute || '/')
+          : raw;
+        return typeof window !== 'undefined' && window.location?.origin
+          ? new URL(safePath, window.location.origin).toString()
+          : safePath;
+      }
+      return raw;
+    }
+
+    if (typeof window !== 'undefined') {
+      if (window.location?.href && /^https?:\/\//i.test(window.location.href)) {
+        return window.location.href;
+      }
+      if (window.location?.origin) {
+        return new URL(this.config.redirectRoute || '/', window.location.origin).toString();
+      }
+    }
+
+    return '';
+  }
+
+  /**
+   * Navigate the browser to the hosted Account Management portal via POST /account/session
+   */
+  async navigateToAccountManagement(returnTo?: string): Promise<void> {
+    if (!isPlatformBrowser(this.platformId) || typeof window === 'undefined' || typeof document === 'undefined') {
+      throw new Error('navigateToAccountManagement requires a browser environment.');
+    }
+
+    const refreshToken = this.getRefreshToken();
+    if (!refreshToken) {
+      throw new Error('No refresh token available to access account management.');
+    }
+
+    const authEndpointBase = this.config.authorizationEndpoint.replace(/\/authorize\/?$/, '');
+    const form = document.createElement('form');
+    form.method = 'POST';
+    form.action = `${authEndpointBase}/account/session`;
+
+    const addInput = (name: string, value: string) => {
+      const input = document.createElement('input');
+      input.type = 'hidden';
+      input.name = name;
+      input.value = value;
+      form.appendChild(input);
+    };
+
+    try {
+      const csrfResponse = await fetch(`${authEndpointBase}/csrf-token`, { credentials: 'include' });
+      const data = await csrfResponse.json();
+      if (typeof data?.csrfToken === 'string' && data.csrfToken.length > 0) {
+        addInput('_csrf', data.csrfToken);
+      }
+    } catch (err) {
+      this.logWarn('Failed to fetch CSRF token for Account Management navigation', err);
+    }
+
+    addInput('refreshToken', refreshToken);
+    addInput('clientId', this.config.clientId);
+    addInput('redirectUri', this.config.redirectUri);
+
+    const resolvedReturnTo = this.resolveAccountReturnTo(returnTo);
+    if (resolvedReturnTo) {
+      addInput('returnTo', resolvedReturnTo);
+    }
+
+    document.body.appendChild(form);
+    form.submit();
+  }
+
+  /**
    * Logout user and clean up all stored data
    */
   async logout(): Promise<void> {

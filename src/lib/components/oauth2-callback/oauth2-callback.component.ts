@@ -240,7 +240,27 @@ export class OAuth2CallbackComponent implements OnInit {
             console.warn('WitsAuth response not applicable');
           }
         }
-        
+
+        // If returning to the callback route without OAuth parameters while already authenticated,
+        // redirect cleanly to the configured redirectRoute instead of failing callback extraction.
+        const searchParams = new URLSearchParams(window.location.search);
+        const hashParams = new URLSearchParams(window.location.hash.substring(1));
+        const hasOAuthParams = Boolean(
+          searchParams.get('code') ||
+          hashParams.get('code') ||
+          searchParams.get('error') ||
+          hashParams.get('error') ||
+          hashParams.get('access_token')
+        );
+        if (!hasOAuthParams && this.oauth2Service.isAuthenticated()) {
+          this.isLoading = false;
+          this.success = true;
+          this.error = null;
+          this.cdr.detectChanges();
+          this.router.navigate([this.config.redirectRoute || '/']);
+          return;
+        }
+
         // Handle the OAuth2 callback
         await this.oauth2Service.handleCallback();
         
